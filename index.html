@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bug ticket builder</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin:0; background:#f6f6fb; color:#211f34; font:16px/1.55 "Segoe UI",sans-serif }
+    main { width:min(680px,92%); margin:clamp(36px,9vh,95px) auto }
+    header { display:flex; align-items:center; gap:15px; margin-bottom:26px }
+    header svg { background:#593cd1; color:white; padding:12px; border-radius:15px; flex:none }
+    h1,h2,p { margin:0 }
+    h1 { font-size:clamp(24px,5vw,32px); letter-spacing:-1px; line-height:1.25 }
+    header p,small,footer { color:#68667a; font-size:14px }
+    form,article { padding:clamp(18px,4vw,28px); border:1px solid #e1e0eb; background:white; border-radius:18px; box-shadow:0 5px 18px #22195307 }
+    .row { display:flex; gap:8px; justify-content:space-between; align-items:center; flex-wrap:wrap }
+    label,h3 { font-weight:600; font-size:15px }
+    textarea { display:block; font:inherit; padding:15px; border:1px solid #cbc9da; border-radius:10px; width:100%; min-height:160px; resize:vertical; margin:10px 0 16px }
+    textarea::placeholder { color:#817f91 }
+    :focus-visible { outline:3px solid #c5bbff; outline-offset:2px }
+    button { cursor:pointer; font:600 14px "Segoe UI",sans-serif; border:0; background:none; color:#583ac9; padding:6px 0 }
+    button:hover { text-decoration:underline }
+    button:disabled { opacity:.55; cursor:default }
+    #draft { display:flex; gap:9px; align-items:center; background:#593cd1; color:white; border-radius:9px; padding:13px 22px }
+    #draft:hover { background:#472ab8; text-decoration:none }
+    article { margin-top:20px; overflow-wrap:anywhere }
+    article .row { border-bottom:1px solid #ecebf3; padding-bottom:12px; margin-bottom:16px }
+    strong { color:#583ac9; font-size:13px; text-transform:uppercase; letter-spacing:1px }
+    h2 { font-size:22px; line-height:1.3 }
+    h3 { margin:18px 0 3px }
+    ol { margin:0; padding-left:22px }
+    article p,li { color:#504e62 }
+    #error { color:#ad2340; margin-top:12px }
+    footer { text-align:center; margin-top:18px }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <rect x="6" y="7" width="12" height="14" rx="6"/>
+      <path d="M9 7a3 3 0 0 1 6 0M9 5 7 3m8 2 2-2M6 11 3 8m15 3 3-3M6 14H2m16 0h4M7 18l-4 3m14-3 4 3M12 14v7"/>
+    </svg>
+    <div><h1>Bug ticket builder</h1><p>Describe what went wrong to get a ticket you can share.</p></div>
+  </header>
+  <form id="form">
+    <div class="row">
+      <label for="description">Bug description</label>
+      <button type="button" id="example">Try an example</button>
+    </div>
+    <textarea id="description" maxlength="3000" required placeholder="What did you do, what happened, and what did you expect?"></textarea>
+    <div class="row">
+      <small id="count">0 / 3,000</small>
+      <button id="draft"><span>Draft ticket</span><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6"/></svg></button>
+    </div>
+    <p id="error" role="alert" hidden></p>
+  </form>
+  <article id="ticket" hidden>
+    <div class="row"><strong>Ticket draft</strong><button id="copy" aria-live="polite">Copy ticket</button></div>
+    <div id="content" tabindex="-1">
+      <h2 id="title"></h2>
+      <h3>Steps to reproduce</h3><ol id="steps"></ol>
+      <h3>Actual result</h3><p id="actual"></p>
+      <h3>Expected result</h3><p id="expected"></p>
+      <h3>Follow-up question</h3><p id="follow_up"></p>
+    </div>
+  </article>
+  <footer>Drafts use Amazon Bedrock · No tickets are posted</footer>
+</main>
+<script>
+  const get = id => document.getElementById(id);
+  const input = get('description');
+  const ticket = get('ticket');
+  const draft = get('draft');
+
+  function updateInput() {
+    get('count').textContent = input.value.length + ' / 3,000';
+    get('example').hidden = !!input.value;
+    get('error').hidden = true;
+    ticket.hidden = true;
+    input.setCustomValidity(input.value && !input.value.trim() ? 'Describe the bug first.' : '');
+  }
+  input.oninput = updateInput;
+  get('example').onclick = () => {
+    input.value = 'On mobile, I tap Add to cart once. The cart has one item but the badge shows 2. It should show 1.';
+    updateInput();
+    input.focus();
+  };
+
+  // Send the description to FastAPI. AWS credentials stay on the server.
+  get('form').onsubmit = async event => {
+    event.preventDefault();
+    if (draft.disabled) return;
+    draft.disabled = input.readOnly = true;
+    draft.querySelector('span').textContent = 'Drafting…';
+    ticket.hidden = get('error').hidden = true;
+    try {
+      const response = await fetch('/ticket', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text: input.value.trim()})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Check your description and try again.');
+
+      // Display model output as plain text, including the numbered steps.
+      for (const field of ['title', 'actual', 'expected', 'follow_up']) {
+        get(field).textContent = data[field];
+      }
+      get('steps').replaceChildren();
+      for (const step of data.steps) {
+        const item = document.createElement('li');
+        item.textContent = step;
+        get('steps').append(item);
+      }
+      if (!data.steps.length) get('steps').textContent = 'Not provided';
+      ticket.hidden = false;
+      get('content').focus({preventScroll:true});
+      ticket.scrollIntoView({block:'nearest'});
+    } catch (error) {
+      get('error').textContent = error.message;
+      get('error').hidden = false;
+    } finally {
+      draft.disabled = input.readOnly = false;
+      draft.querySelector('span').textContent = 'Draft ticket';
+    }
+  };
+
+  get('copy').onclick = async () => {
+    const steps = Array.from(get('steps').children, (item, i) => (i+1) + '. ' + item.textContent);
+    const text = [get('title').textContent, 'Steps to reproduce\n' + (steps.join('\n') || 'Not provided'),
+      'Actual result\n' + get('actual').textContent, 'Expected result\n' + get('expected').textContent,
+      'Follow-up question\n' + get('follow_up').textContent].join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      get('copy').textContent = 'Copied!';
+    } catch {
+      window.getSelection().selectAllChildren(get('content'));
+      get('copy').textContent = 'Press Ctrl+C';
+    }
+    setTimeout(() => get('copy').textContent = 'Copy ticket', 2200);
+  };
+</script>
+</body>
+</html>
